@@ -15,6 +15,8 @@
 | 📄 백엔드 Swagger | [audiofallcare-was-test.onrender.com](https://audiofallcare-was-test.onrender.com/swagger-ui/index.html#/) |
 | 🤖 AI 서버 | [audiofallcare-ai-test.onrender.com](https://audiofallcare-ai-test.onrender.com/ai/) |
 
+> 백엔드·AI 서버는 Render 무료 인스턴스로 시연 기간에만 운영했고 현재는 응답하지 않습니다(2026-12 확인). 프론트엔드 화면만 접속됩니다.
+
 ---
 
 ## 👥 팀 멤버
@@ -108,7 +110,8 @@
 ![사고 이력 관리](https://github.com/FAITRUEE/AudioFallcare_docs/blob/docs/PPT/images/PPT_5.png?raw=true)
 
 - 낙상 의심 날짜·시간 자동 기록
-- 위험도 함께 제공 → **위험도 70% 이상** 시 보호자에게 자동 알림
+- 위험도 함께 제공 → (기획) **위험도 70% 이상** 시 보호자에게 자동 알림
+- (구현) 낙상으로 판정된 소리(신뢰도 0.5 초과)는 모두 이력에 저장하고 보호자에게 알림·푸시를 보냄
 
 | 날짜 | 감지된 시간 | 위험도 |
 |------|-----------|--------|
@@ -210,14 +213,35 @@
 |------|------|
 | `fall` | 낙상 여부 |
 | `confidence` | 신뢰도 (0.0 ~ 1.0) |
-| `soundType` | 소리 유형 (Impact, Scream, Thud 등) |
+| `soundType` | 신뢰도 구간 표시 — `thud`(0.8 초과) / `impact`(0.5~0.8) / `normal` |
+
+### 모델 성능
+
+공개 데이터셋 SAFE(950개, 10 fold) + 범일정보 제공 소리 데이터로 학습한 CNN(Mel Spectrogram 입력). 학습에 쓰지 않은 **fold 10(95개)** 평가:
+
+| 낙상 놓침 | 헛경보 | 재현율 | 정밀도 | F1 | 추론 시간(CPU) |
+|:---:|:---:|:---:|:---:|:---:|:---:|
+| 43개 중 0 | 52개 중 3 | 1.00 | 0.93 | 0.966 | 3초 청크당 약 4ms |
 
 ---
 
-## 📡 API 구조
+## 📡 API 구조 (구현 기준)
 
 | 구분 | 엔드포인트 | 인증 | 설명 |
 |------|-----------|:----:|------|
+| 인증 | `POST /api/auth/signup` · `login` · `logout` · `refresh` | – | 회원가입·로그인, JWT(Access) + Refresh(Redis) |
+| 연결 코드 | `GET /api/code` · `POST /generate` · `POST /regenerate` | ✅ | 보호자 연결 코드 조회·발급·재발급 |
+| 연결 코드 | `POST /api/code/verify` | ❌ | 리코더가 코드 검증 |
+| 리코더 | `POST · GET /api/recorders`, `PATCH · DELETE /{id}`, `GET /{id}/status`, `GET /{recorderId}/user` | ✅ | 리코더 등록·관리 |
+| 낙상 이력 | `GET /api/histories` · `/stats` · `/{id}`, `DELETE /{id}` | ✅ | 이력·통계(전체·7일·30일·평균 신뢰도) |
+| 알림 | `GET /api/alerts` · `/unread/count` · `/fall-diff`, `PATCH /{id}` | ✅ | 알림 목록·읽음·지난달 대비 |
+| 푸시 | `POST /api/fcm/token` | ✅ | FCM 토큰 등록 |
+| 내부 | `POST /api/internal/fall` | API Key | AI 서버 → 백엔드 낙상 전달(`X-API-Key`) |
+| AI 서버 | `WS /ws/audio/stream` | ❌ | 3초 단위 오디오 스트리밍 |
+
+> 기획 단계의 `POST /api/report`(119 신고)는 구현하지 않았습니다.
+
+------|-----------|:----:|------|
 | 보호 | `POST /api/code/generate` | ✅ | 연결 코드 발급 |
 | 공개 | `POST /api/code/verify` | ❌ | 연결 코드 검증 |
 | 공개 | `WS /ws/audio/stream` | ❌ | 실시간 오디오 스트리밍 |
@@ -245,30 +269,25 @@
 - 로그인 / 회원가입
 - 실시간 알림
 
+**실제 사용 기술**
+
+| 영역 | 기술 |
+|---|---|
+| AI 서버 | Python 3.11 · PyTorch · torchaudio · librosa · FastAPI(WebSocket) · Docker(CPU 전용 빌드) |
+| 백엔드 | Java 17 · Spring Boot 3.5 · Spring Security + JWT · JPA · PostgreSQL · Redis · FCM · Swagger |
+| 프론트엔드 | React · Web Audio API(AudioWorklet) · WebSocket |
+| 배포·CI | Render(백엔드·AI·DB) · Vercel(프론트) · GitHub Actions |
+
 ---
 
-## 📁 디렉토리 구조
+## 📁 저장소 구성
 
-```
-AudioFallCare/
-├── README.md
-├── docs/                # 문서
-├── ai/                  # AI 모델
-│   ├── model/           # 학습된 모델
-│   └── preprocessing/   # 데이터 전처리
-├── server/              # 백엔드 서버
-│   ├── api/             # API 엔드포인트
-│   ├── websocket/       # WebSocket 핸들러
-│   └── services/        # 비즈니스 로직
-└── client/              # 통합 프론트엔드
-    ├── src/
-    │   ├── pages/
-    │   │   ├── Entry/       # 진입 화면 (로그인 + 코드입력)
-    │   │   ├── Guardian/    # 보호자 웹앱
-    │   │   └── Recorder/    # 리코더 클라이언트
-    │   └── components/      # 공통 컴포넌트
-    └── public/
-```
+| 저장소 | 내용 |
+|---|---|
+| [AudioFallCare_ai](https://github.com/AudioFallCare/AudioFallCare_ai) | AI 추론 서버 — 전처리, CNN 모델, 학습, FastAPI WebSocket, 백엔드 알림 |
+| [AudioFallCare_was](https://github.com/AudioFallCare/AudioFallCare_was) | 백엔드 — 인증, 연결 코드, 리코더, 낙상 수신·이력·통계, 알림, FCM (최종 코드는 `develop`) |
+| [AudioFallCare_web](https://github.com/AudioFallCare/AudioFallCare_web) | 프론트엔드 — 보호자 웹앱 + 리코더(마이크 스트리밍) (최종 코드는 `dev`) |
+| [.github](https://github.com/AudioFallCare/.github) | 조직 소개, 협업 가이드(WORKFLOW_GUIDE), 설계 문서 |
 
 ---
 
@@ -290,4 +309,4 @@ AudioFallCare/
 
 ---
 
-*Last Updated: 2026-01-27*
+*Last Updated: 2026-12-10 — 구현 기준으로 API·저장소·기술 스택·모델 성능 갱신, 기획 단계 문구는 (기획)으로 표시*
